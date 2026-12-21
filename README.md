@@ -1,4 +1,5 @@
 # zwroe CFG 
+### KEYBOARD N MOUSE ONLY CONFIG
 
 A MnK-to-Controller movement remapper for Apex Legends. 
 
