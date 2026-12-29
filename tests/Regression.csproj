@@ -19,6 +19,7 @@
     <Compile Include="../MainWindow.xaml.cs" Link="MainWindow.xaml.cs" />
     <Resource Include="../konata.ico" Link="konata.ico" />
     <Resource Include="../konata2.png" Link="konata2.png" />
-    <Content Include="../Artwork/*.png" Link="Artwork/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Exercise the embedded release art without the developer's local overrides. -->
+    <Resource Include="../Assets/konata-*.png" Link="Assets/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

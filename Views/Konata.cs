@@ -10,25 +10,30 @@ namespace Rebind.Views
         public static ImageSource Witch { get; } = Load("konata-witch.png");
         public static ImageSource Strawberry { get; } = Load("konata-strawberry.png");
 
-        // Personal artwork is optional. The embedded mascot also works offline.
+        // A local override is optional. Each tab has its own embedded release portrait.
         private static ImageSource Load(string file)
         {
-            try
+            var path = Path.Combine(AppContext.BaseDirectory, "Artwork", file);
+            if (File.Exists(path))
             {
-                using var stream = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Artwork", file));
-                var image = new BitmapImage();
-                image.BeginInit();
-                image.CacheOption = BitmapCacheOption.OnLoad;
-                image.StreamSource = stream;
-                image.EndInit();
-                image.Freeze();
-                return image;
+                try
+                {
+                    using var stream = File.OpenRead(path);
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.StreamSource = stream;
+                    image.EndInit();
+                    image.Freeze();
+                    return image;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                    NotSupportedException or FileFormatException or ArgumentException)
+                {
+                    // Fall back to this tab's packaged portrait if the override is unreadable.
+                }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-                NotSupportedException or FileFormatException or ArgumentException)
-            {
-                return new BitmapImage(new Uri("pack://application:,,,/konata2.png"));
-            }
+            return new BitmapImage(new Uri($"pack://application:,,,/Assets/{file}"));
         }
     }
 }

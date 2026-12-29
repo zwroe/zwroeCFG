@@ -86,7 +86,7 @@
                             <Path.RenderTransform><RotateTransform Angle="20"/></Path.RenderTransform>
                         </Path>
                         <Path Fill="#D8E4FF" Data="M62,22 L64,30 70,32 64,34 62,42 60,34 54,32 60,30 Z M13,110 L15,115 20,117 15,119 13,124 11,119 6,117 11,115 Z"/>
-                        <Image Width="212" Height="239" Canvas.Left="5" RenderOptions.BitmapScalingMode="HighQuality"
+                        <Image x:Name="SidebarPortrait" Width="212" Height="239" Canvas.Left="5" RenderOptions.BitmapScalingMode="HighQuality"
                                AutomationProperties.Name="Konata Izumi">
                             <Image.Style>
                                 <Style TargetType="Image">

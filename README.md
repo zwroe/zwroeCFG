@@ -92,13 +92,15 @@ dotnet run --project tests/Regression.csproj -c Release
 dotnet publish Rebind.csproj -c Release
 ```
 
-The tests simulate the keyboard, mouse and controller and use their own settings directory. Publishing updates `publish\zwroe.exe` and creates **`ReleaseBuild\zwroe.zip`**. Attach that ZIP to the GitHub release. It contains the app and its runtime files, with local artwork, profiles, logs and debug symbols excluded.
+The tests simulate the keyboard, mouse and controller and use their own settings directory. Publishing updates `publish\zwroe.exe` and creates **`ReleaseBuild\zwroe.zip`**. The app includes all four portraits. Custom overrides, profiles, logs and debug symbols stay out of the ZIP.
 
 ## Artwork
 
-The built-in mascot is `konata2.png`. Optional PNGs in `Artwork` beside the executable override it by section. Local builds copy these files from the project's `Artwork` directory. Remove the optional directory to restore the built-in art.
+Each tab has a built-in portrait. Movement shows the peace sign, Techniques the witch, Utilities the strawberry and System the original sleeping Konata. All four are embedded in `zwroe.dll` and work offline.
 
-PNGitem labels the optional [peace sign](https://www.pngitem.com/middle/xbwThx_lucky-star-konata-pose-hd-png-download/), [witch](https://www.pngitem.com/middle/xbwbJo_719x800-60823343-58bb-4f0a-b047-7d-lucky-star/) and [strawberry](https://www.pngitem.com/middle/TTwTTbh_konata-izumi-strawberry-hd-png-download/) images for personal use only. Leave `publish\Artwork` out of public packages unless you have permission to redistribute the images. The GitHub and Discord marks come from [Simple Icons](https://simpleicons.org/).
+To customize the first three tabs, put `konata-peace.png`, `konata-witch.png` or `konata-strawberry.png` in an `Artwork` folder beside `zwroe.exe` and restart the app. Remove an override to restore that tab's built-in portrait.
+
+PNGitem marks the [peace sign](https://www.pngitem.com/middle/xbwThx_lucky-star-konata-pose-hd-png-download/), [witch](https://www.pngitem.com/middle/xbwbJo_719x800-60823343-58bb-4f0a-b047-7d-lucky-star/) and [strawberry](https://www.pngitem.com/middle/TTwTTbh_konata-izumi-strawberry-hd-png-download/) images in `Assets` for personal use only. Before sharing the source or ZIP publicly, obtain redistribution permission or replace those PNGs with artwork you can distribute and rebuild. The GitHub and Discord marks come from [Simple Icons](https://simpleicons.org/).
 
 ## Notes
 

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Rebind.Core.Models;
 using Rebind.Helpers;
@@ -225,6 +226,7 @@ internal static class Program
     {
         var targets = new List<string>();
         var page = new MappingPageV2(targets.Add);
+        var portraits = new List<byte[]>();
         foreach (var (tab, panel) in new[] { (page.MovementTab, page.MovementPanel),
             (page.TechniquesTab, page.TechniquesPanel), (page.UtilitiesTab, page.UtilitiesPanel),
             (page.SystemTab, page.SystemPanel) })
@@ -234,6 +236,15 @@ internal static class Program
             Check(panel.Visibility == Visibility.Visible &&
                 new[] {page.MovementPanel, page.TechniquesPanel, page.UtilitiesPanel, page.SystemPanel}
                     .Count(p => p.Visibility == Visibility.Visible) == 1, $"{tab.Content} selects one section");
+            // Compare pixels instead of object references. The old fallback loaded four
+            // different BitmapImage instances of the same mascot when Artwork was absent.
+            var bitmap = (BitmapSource)page.SidebarPortrait.Source;
+            int stride = (bitmap.PixelWidth * bitmap.Format.BitsPerPixel + 7) / 8;
+            var pixels = new byte[stride * bitmap.PixelHeight];
+            bitmap.CopyPixels(pixels, stride, 0);
+            Check(pixels.Length > 0 && portraits.All(previous => !previous.SequenceEqual(pixels)),
+                $"{tab.Content} displays a distinct sidebar portrait");
+            portraits.Add(pixels);
         }
         foreach (var button in new[] {page.GitHubLink, page.WebsiteLink, page.DiscordLink, page.btnViewLog})
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

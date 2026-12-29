@@ -26,6 +26,7 @@
      </None>
      <Resource Include="konata.ico"/>
      <Resource Include="konata2.png"/>
+     <Resource Include="Assets\konata-peace.png;Assets\konata-witch.png;Assets\konata-strawberry.png"/>
      <Content Include="Artwork\*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
    </ItemGroup>
 
