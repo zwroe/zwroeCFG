@@ -9,6 +9,10 @@
      <UseWPF>true</UseWPF>
      <Platforms>AnyCPU;x64</Platforms>
      <ApplicationIcon>konata.ico</ApplicationIcon>
+     <PublishDir Condition="'$(Configuration)' == 'Release'">$(MSBuildProjectDirectory)\publish\</PublishDir>
+     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+     <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
+     <DefaultItemExcludes>$(DefaultItemExcludes);publish/**;tests/**</DefaultItemExcludes>
    </PropertyGroup>
 
    <ItemGroup>
@@ -18,9 +22,28 @@
    <ItemGroup>
      <None Update="mappingConfig.json">
        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+       <CopyToPublishDirectory>Never</CopyToPublishDirectory>
      </None>
      <Resource Include="konata.ico"/>
      <Resource Include="konata2.png"/>
+     <Content Include="Artwork\*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
    </ItemGroup>
+
+   <!-- Only package the standard framework-dependent, multi-file Windows build. -->
+   <Target Name="CreateReleaseZip" AfterTargets="Publish"
+           Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' == '' and '$(PublishSingleFile)' != 'true'">
+     <PropertyGroup>
+       <ZipStage>$(IntermediateOutputPath)package-$([System.Guid]::NewGuid())\</ZipStage>
+       <ReleaseFolder>$(MSBuildProjectDirectory)\ReleaseBuild</ReleaseFolder>
+     </PropertyGroup>
+     <!-- The local publish folder may also contain private artwork or stale files. -->
+     <ItemGroup>
+       <ReleaseFile Include="zwroe.exe;zwroe.dll;zwroe.deps.json;zwroe.runtimeconfig.json;JetBrains.Annotations.dll;Nefarius.ViGEm.Client.dll" />
+     </ItemGroup>
+     <MakeDir Directories="$(ReleaseFolder);$(ZipStage)" />
+     <Copy SourceFiles="@(ReleaseFile->'$(PublishDir)%(Identity)')" DestinationFolder="$(ZipStage)" />
+     <ZipDirectory SourceDirectory="$(ZipStage)" DestinationFile="$(ReleaseFolder)\zwroe.zip" Overwrite="true" />
+     <RemoveDir Directories="$(ZipStage)" />
+   </Target>
 
  </Project>

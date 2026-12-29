@@ -8,9 +8,7 @@ namespace Rebind.Services
     public class ConfigManager
     {
         private const string ConfigFileName = "mappingConfig.json";
-        private static readonly string ConfigDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "Rebind");
+        private static readonly string ConfigDirectory = App.DataDirectory;
         private static readonly string ConfigFilePath = Path.Combine(ConfigDirectory, ConfigFileName);
         private static readonly string LegacyConfigFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ConfigFileName);
 
@@ -60,6 +58,15 @@ namespace Rebind.Services
 
         public bool TrySaveConfig(MappingConfig config, out string? error)
         {
+            if (config.AutoJumpIntervalMs < MappingConfig.MinimumAutoJumpIntervalMs ||
+                config.MantleJumpFps < MappingConfig.MinimumMantleJumpFps ||
+                config.SuperglideFps < MappingConfig.MinimumSuperglideFps ||
+                config.InspectDelayMs < MappingConfig.MinimumInspectDelayMs)
+            {
+                error = "One or more timing values are below the minimum.";
+                return false;
+            }
+
             string temporaryPath = Path.Combine(ConfigDirectory, $"{ConfigFileName}.{Guid.NewGuid():N}.tmp");
             try
             {
@@ -136,6 +143,8 @@ namespace Rebind.Services
             config.JoystickYNegative = DefaultIfBlank(config.JoystickYNegative, "S");
             config.AutoJumpIntervalMs = Math.Max(MappingConfig.MinimumAutoJumpIntervalMs, config.AutoJumpIntervalMs);
             config.MantleJumpFps = Math.Max(MappingConfig.MinimumMantleJumpFps, config.MantleJumpFps);
+            config.SuperglideFps = Math.Max(MappingConfig.MinimumSuperglideFps, config.SuperglideFps);
+            config.InspectDelayMs = Math.Max(MappingConfig.MinimumInspectDelayMs, config.InspectDelayMs);
 
             if (!hasFastLootKey && !string.IsNullOrWhiteSpace(config.DPadRight))
             {

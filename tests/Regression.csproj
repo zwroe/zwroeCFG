@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <!-- Compile the mapper and WPF forms against simulated input and output devices. -->
+  <ItemGroup>
+    <PackageReference Include="Nefarius.ViGEm.Client" Version="1.16.150" />
+    <Compile Include="../Core/Models/MappingConfig.cs;../Helpers/KeyHelper.cs" />
+    <Compile Include="../Services/ConfigManager.cs;../Services/InputTrace.cs;../Services/KeyLogger.cs;../Services/KeyMapperService.cs" />
+    <Compile Include="../Services/Movement.cs" />
+    <Compile Include="../Services/SetupVerifier.cs" />
+    <Page Include="../Views/*.xaml" Link="Views/%(Filename)%(Extension)" />
+    <Compile Include="../Views/*.cs" Link="Views/%(Filename)%(Extension)" />
+    <Page Include="../MainWindow.xaml" Link="MainWindow.xaml" />
+    <Compile Include="../MainWindow.xaml.cs" Link="MainWindow.xaml.cs" />
+    <Resource Include="../konata.ico" Link="konata.ico" />
+    <Resource Include="../konata2.png" Link="konata2.png" />
+    <Content Include="../Artwork/*.png" Link="Artwork/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

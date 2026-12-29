@@ -7,43 +7,15 @@ using System.Threading.Tasks;
 using Rebind.Core.Models;
 using Rebind.Helpers;
 using Nefarius.ViGEm.Client.Targets.Xbox360;
-using System.IO;
 
 namespace Rebind.Services
 {
-    public static class KeyLogger
-    {
-        private static readonly string LogDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "Rebind", "logs");
-        private static readonly string LogFilePath = Path.Combine(LogDirectory, "movement_debug.log");
-        private static readonly object LogLock = new object();
-        
-        public static string LogPath => LogFilePath;
-
-        public static void Log(string message)
-        {
-            try 
-            { 
-                lock (LogLock) 
-                { 
-                    if (!Directory.Exists(LogDirectory)) Directory.CreateDirectory(LogDirectory);
-                    File.AppendAllText(LogFilePath, $"[{DateTime.Now:HH:mm:ss.fff}] {message}\n"); 
-                } 
-            } 
-            catch { }
-        }
-    }
-
     public class KeyMapperService : IDisposable
     {
         [DllImport("winmm.dll")]
         private static extern uint timeBeginPeriod(uint period);
         [DllImport("winmm.dll")]
         private static extern uint timeEndPeriod(uint period);
-
-        [DllImport("user32.dll")]
-        private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, uint dwExtraInfo);
 
         // High-resolution waitable timers are available on Windows 10 1803 and later.
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -72,11 +44,6 @@ namespace Rebind.Services
         private ScanCode _scanLeft = new(0x24, false);
         private ScanCode _scanRight = new(0x26, false);
         private ScanCode _scanJump = new(0x15, false);
-
-        private ScanCode _scanCodeW = new(0x11, false);
-        private ScanCode _scanCodeS = new(0x1F, false);
-        private ScanCode _scanCodeA = new(0x1E, false);
-        private ScanCode _scanCodeD = new(0x20, false);
 
         private readonly KeyboardHook _keyboardHook;
         private readonly MouseHook _mouseHook;
@@ -114,7 +81,14 @@ namespace Rebind.Services
             {
                 if (_isBindingMode == value) return;
                 _isBindingMode = value;
-                if (value && IsEnabled) ClearVirtualInputs();
+                if (!IsEnabled) return;
+                if (value)
+                    ClearVirtualInputs(keepMovement: true);
+                else
+                {
+                    UpdateMovementOutput();
+                    _macroWake.Set();
+                }
             }
         }
 
@@ -141,21 +115,16 @@ namespace Rebind.Services
         private long _inputGeneration;
 
         private readonly Thread _macroThread;
+        private readonly AutoResetEvent _macroWake = new(false);
         private volatile bool _isRunning = true;
-        private volatile bool _isStrafeKeyPressed = false;
-        private volatile bool _isBackKeyPressed = false;
         private volatile bool _isJumpKeyPressed = false;
-        private volatile bool _isTapStrafeTriggerPressed;
-        private volatile bool _isStrafeToggledActive = false;
+        private enum StrafeState { Idle, Active, ReleasingKeyboard }
+        private volatile StrafeState _strafeState;
         private bool _isSuperglideRunning;
         private volatile bool _isMantleJumpRunning;
         private long _jumpPressId;
 
-        private short _currentJoyX = 0;
-        private short _currentJoyY = 0;
-
         private int _macroCounter = 0;
-        private int _tapStrafeCounter = 0;
         private readonly Stopwatch _loopTimer = Stopwatch.StartNew();
         private readonly IntPtr _hrTimer;
         private bool _jumpState;
@@ -167,13 +136,11 @@ namespace Rebind.Services
         private long _lastInspectToggleMs = 0;
 
         private readonly object _stackLock = new object();
-        private List<int> _horizontalStack = new List<int>();
-        private List<int> _verticalStack = new List<int>();
+        private readonly List<int> _horizontalStack = new(2);
+        private readonly List<int> _verticalStack = new(2);
 
         private bool _regularJumpDown;
         private bool _techniqueJumpDown;
-        // Track synthetic holds so every physical release gets a matching KEYUP.
-        private readonly HashSet<int> _syntheticActiveVks = new HashSet<int>();
 
         private short _lastLoggedJoyX = 0;
         private short _lastLoggedJoyY = 0;
@@ -196,32 +163,31 @@ namespace Rebind.Services
             _hrTimer = CreateWaitableTimerEx(IntPtr.Zero, IntPtr.Zero,
                 CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 
-            // Keep the timing loop from being deprioritized while the game has focus.
-            try
-            {
-                System.Diagnostics.Process.GetCurrentProcess().PriorityClass =
-                    System.Diagnostics.ProcessPriorityClass.High;
-            }
-            catch { }
-
-            _macroThread = new Thread(MacroLoop) { IsBackground = true, Priority = ThreadPriority.Highest };
-            _macroThread.Start();
-
             ReloadConfig();
+
+            _macroThread = new Thread(MacroLoop) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
+            _macroThread.Start();
 
             _keyboardHook.KeyEvent += HandleKeyEvent;
             _mouseHook.KeyEvent += HandleKeyEvent;
         }
 
-        public void ReloadConfig()
+        public void ReloadConfig() => ApplyConfig(_configManager.LoadConfig());
+
+        internal void ApplyConfig(MappingConfig settings)
         {
             lock (_lifecycleLock)
             {
+                if (_config == settings) return;
                 _isReloading = true;
                 try
                 {
-                    ClearVirtualInputs();
-                    _config = _configManager.LoadConfig();
+                    var oldLeft = _moveLeftVk;
+                    var oldRight = _moveRightVk;
+                    var oldForward = _strafeKeyVk;
+                    var oldBack = _backVk;
+                    ClearVirtualInputs(keepMovement: true);
+                    _config = settings with { };
 
                     _toggleKeyVk = KeyHelper.GetVirtualKeyCode(_config.ToggleShortcut ?? "Insert");
                     _strafeKeyVk = KeyHelper.GetVirtualKeyCode(_config.JoystickYPositive ?? "W");
@@ -237,15 +203,21 @@ namespace Rebind.Services
                     _scanRight    = KeyHelper.GetScanCode(_config.TapStrafeRight    ?? "L", new ScanCode(0x26, false));
                     _scanJump     = KeyHelper.GetScanCode(_config.TapStrafeJump     ?? "Y", new ScanCode(0x15, false));
 
-                    _scanCodeW = KeyHelper.GetScanCode(_config.JoystickYPositive ?? "W", new ScanCode(0x11, false));
-                    _scanCodeS = KeyHelper.GetScanCode(_config.JoystickYNegative ?? "S", new ScanCode(0x1F, false));
-                    _scanCodeA = KeyHelper.GetScanCode(_config.JoystickXNegative ?? "A", new ScanCode(0x1E, false));
-                    _scanCodeD = KeyHelper.GetScanCode(_config.JoystickXPositive ?? "D", new ScanCode(0x20, false));
-
                     lock (_mappingLock)
                     {
                         BuildMappingCache();
                     }
+
+                    // Only carry a press into the same direction. Never replay a held key
+                    // as a newly assigned action, or change last-pressed priority.
+                    lock (_stackLock)
+                    {
+                        if (oldLeft != _moveLeftVk) _horizontalStack.Remove(oldLeft);
+                        if (oldRight != _moveRightVk) _horizontalStack.Remove(oldRight);
+                        if (oldForward != _strafeKeyVk) _verticalStack.Remove(oldForward);
+                        if (oldBack != _backVk) _verticalStack.Remove(oldBack);
+                    }
+                    if (IsEnabled && !IsBindingMode) UpdateMovementOutput();
 
                     // Invalidate any macro iteration that observed the cleared state
                     // before the newly loaded bindings were installed.
@@ -254,6 +226,7 @@ namespace Rebind.Services
                 finally
                 {
                     _isReloading = false;
+                    _macroWake.Set();
                 }
             }
         }
@@ -318,14 +291,25 @@ namespace Rebind.Services
 
                 bool handled = HandleMappedKeyEvent(vkCode, true);
                 _physicalKeyDowns[vkCode] = handled ? Interlocked.Read(ref _inputGeneration) : null;
+                if (handled) _macroWake.Set();
                 return handled;
             }
 
             if (!_physicalKeyDowns.Remove(vkCode, out long? generation) || !generation.HasValue)
                 return false;
 
-            if (generation.Value == Interlocked.Read(ref _inputGeneration))
+            // Movement can survive a settings change. Release the original hold
+            // even during binding, without firing a different action on key-up.
+            bool wasMovement;
+            lock (_stackLock)
+                wasMovement = _horizontalStack.Remove(vkCode) || _verticalStack.Remove(vkCode);
+            if (wasMovement)
+            {
+                if (IsEnabled && !IsBindingMode) UpdateMovementOutput();
+            }
+            else if (generation.Value == Interlocked.Read(ref _inputGeneration))
                 HandleMappedKeyEvent(vkCode, false);
+            _macroWake.Set();
             return true;
         }
 
@@ -354,77 +338,34 @@ namespace Rebind.Services
                 return true;
             }
 
-            if (vkCode == _moveLeftVk || vkCode == _moveRightVk)
+            if (isDown && (vkCode == _moveLeftVk || vkCode == _moveRightVk))
             {
-                KeyLogger.Log($"PHYSICAL: {(isDown ? "DOWN" : "UP")} - VK: {vkCode}");
-                UpdateSnapTap(vkCode, isDown);
-                // Pair tap-strafe's synthetic hold with the physical release so the key cannot stick.
-                if (!isDown && RemoveSyntheticActiveKey(vkCode))
-                {
-                    ScanCode scanCode = (vkCode == _moveLeftVk) ? _scanCodeA : _scanCodeD;
-                    SendScanCode(scanCode, false, force: true);
-                    KeyLogger.Log($"SYNTHETIC KEYUP: VK={vkCode} Scan=0x{scanCode.Code:X2}");
-                }
+                PressMovement(_horizontalStack, vkCode);
                 return true;
             }
 
             if (_config.IsStrafeEnabled && vkCode == _tapStrafeTriggerVk && _tapStrafeTriggerVk != _jumpKeyVk)
             {
                 KeyLogger.Log($"PHYSICAL TAP STRAFE KEY: {(isDown ? "DOWN" : "UP")} - VK: {vkCode}");
-                _isTapStrafeTriggerPressed = isDown;
-
-                if (isDown && _config.IsStrafeToggleMode)
-                {
-                    _isStrafeToggledActive = !_isStrafeToggledActive;
-                    KeyLogger.Log($"TAP STRAFE TOGGLE MODE: Active={_isStrafeToggledActive}");
-                }
-
-                UpdateMovementOutput();
+                HandleStrafeTrigger(isDown, _config);
                 return true;
             }
 
             if (vkCode == _jumpKeyVk)
             {
                 KeyLogger.Log($"PHYSICAL: {(isDown ? "DOWN" : "UP")} - VK: {vkCode}");
-                if (_tapStrafeTriggerVk == _jumpKeyVk)
-                {
-                    _isTapStrafeTriggerPressed = isDown;
-                }
-
-                if (isDown && _config.IsStrafeToggleMode && _tapStrafeTriggerVk == _jumpKeyVk)
-                {
-                    _isStrafeToggledActive = !_isStrafeToggledActive;
-                    KeyLogger.Log($"TAP STRAFE TOGGLE MODE: Active={_isStrafeToggledActive}");
-                }
-
+                // Finish jump output before the worker sees a shared trigger release.
                 HandleJump(isDown, _config.IsJumpSpamEnabled);
-                UpdateMovementOutput();
+                if (_config.IsStrafeEnabled && _tapStrafeTriggerVk == _jumpKeyVk)
+                    HandleStrafeTrigger(isDown, _config);
+                else
+                    UpdateMovementOutput();
                 return true;
             }
 
-            if (vkCode == _strafeKeyVk)
+            if (isDown && (vkCode == _strafeKeyVk || vkCode == _backVk))
             {
-                KeyLogger.Log($"PHYSICAL: {(isDown ? "DOWN" : "UP")} - VK: {vkCode}");
-                _isStrafeKeyPressed = isDown;
-                UpdateSnapTap(vkCode, isDown);
-                if (!isDown && RemoveSyntheticActiveKey(vkCode))
-                {
-                    SendScanCode(_scanCodeW, false, force: true);
-                    KeyLogger.Log($"SYNTHETIC KEYUP: W VK={vkCode}");
-                }
-                return true;
-            }
-
-            if (vkCode == _backVk)
-            {
-                KeyLogger.Log($"PHYSICAL: {(isDown ? "DOWN" : "UP")} - VK: {vkCode}");
-                _isBackKeyPressed = isDown;
-                UpdateSnapTap(vkCode, isDown);
-                if (!isDown && RemoveSyntheticActiveKey(vkCode))
-                {
-                    SendScanCode(_scanCodeS, false, force: true);
-                    KeyLogger.Log($"SYNTHETIC KEYUP: S VK={vkCode}");
-                }
+                PressMovement(_verticalStack, vkCode);
                 return true;
             }
 
@@ -452,6 +393,29 @@ namespace Rebind.Services
             return false;
         }
 
+        private void HandleStrafeTrigger(bool isDown, MappingConfig config)
+        {
+            if (config.IsStrafeToggleMode && !isDown) return;
+            bool active = config.IsStrafeToggleMode ? _strafeState != StrafeState.Active : isDown;
+            if (config.KeyboardOnlyStrafe)
+            {
+                // Steam can map the stick to the same keys. Keep it centered until
+                // the worker finishes the last keyboard release, even during a turn.
+                lock (_controllerLock)
+                {
+                    if (active) SetMovementAxes(0, 0);
+                    _strafeState = active ? StrafeState.Active : StrafeState.ReleasingKeyboard;
+                }
+            }
+            else
+            {
+                if (active) UpdateMovementOutput();
+                _strafeState = active ? StrafeState.Active : StrafeState.Idle;
+            }
+            if (config.IsStrafeToggleMode)
+                KeyLogger.Log($"TAP STRAFE TOGGLE MODE: Active={active}");
+        }
+
         private void StartSuperglide(int configuredFps)
         {
             long generation;
@@ -462,7 +426,7 @@ namespace Rebind.Services
                 _isSuperglideRunning = true;
                 generation = Interlocked.Read(ref _inputGeneration);
                 SetControllerButton(Xbox360Button.Down, true);
-                target = _loopTimer.ElapsedTicks + Stopwatch.Frequency / Math.Max(30, configuredFps);
+                target = _loopTimer.ElapsedTicks + Stopwatch.Frequency / Math.Max(MappingConfig.MinimumSuperglideFps, configuredFps);
             }
 
             Task.Run(() =>
@@ -503,7 +467,7 @@ namespace Rebind.Services
                 }
                 lock (_scanCodeLock)
                 {
-                    SetTapStrafeDirections(false, false, false, false, generation);
+                    SetTapStrafeDirections(default, generation);
                     _isMantleJumpRunning = true;
                     SendScanCode(_scanForward, true, expectedGeneration: generation);
                     start = _loopTimer.ElapsedTicks;
@@ -601,60 +565,33 @@ namespace Rebind.Services
             }
         }
 
-        private void SetTapStrafeDirections(bool forward, bool backward, bool left, bool right, long generation)
+        private void SetTapStrafeDirections(StickDirection direction, long generation)
         {
             lock (_scanCodeLock)
             {
                 if (_isMantleJumpRunning) return;
-                SendScanCode(_scanForward, forward, expectedGeneration: generation);
-                SendScanCode(_scanBackward, backward, expectedGeneration: generation);
-                SendScanCode(_scanLeft, left, expectedGeneration: generation);
-                SendScanCode(_scanRight, right, expectedGeneration: generation);
+                SendScanCode(_scanForward, direction.Y > 0, expectedGeneration: generation);
+                SendScanCode(_scanBackward, direction.Y < 0, expectedGeneration: generation);
+                SendScanCode(_scanLeft, direction.X < 0, expectedGeneration: generation);
+                SendScanCode(_scanRight, direction.X > 0, expectedGeneration: generation);
             }
         }
 
-        private void UpdateSnapTap(int vkCode, bool isDown)
+        private void PressMovement(List<int> stack, int vkCode)
         {
-            string horizontalStack;
-            string verticalStack;
+            // HandlePhysicalKey already filters auto-repeat.
             lock (_stackLock)
-            {
-                if (vkCode == _moveLeftVk || vkCode == _moveRightVk)
-                {
-                    if (isDown) { if (!_horizontalStack.Contains(vkCode)) _horizontalStack.Add(vkCode); }
-                    else { _horizontalStack.Remove(vkCode); }
-                }
-                else if (vkCode == _strafeKeyVk || vkCode == _backVk)
-                {
-                    if (isDown) { if (!_verticalStack.Contains(vkCode)) _verticalStack.Add(vkCode); }
-                    else { _verticalStack.Remove(vkCode); }
-                }
-
-                horizontalStack = string.Join(",", _horizontalStack);
-                verticalStack = string.Join(",", _verticalStack);
-            }
-
-            KeyLogger.Log($"SNAP TAP STACK: hStack=[{horizontalStack}] vStack=[{verticalStack}]");
+                stack.Add(vkCode);
             UpdateMovementOutput();
         }
 
-        private bool RemoveSyntheticActiveKey(int vkCode)
+        // Caller holds _stackLock. Resolve last-pressed priority identically for both outputs.
+        private StickDirection HeldDirectionLocked()
         {
-            lock (_stackLock)
-                return _syntheticActiveVks.Remove(vkCode);
+            int x = _horizontalStack.Count == 0 ? 0 : _horizontalStack[^1] == _moveLeftVk ? -1 : 1;
+            int y = _verticalStack.Count == 0 ? 0 : _verticalStack[^1] == _strafeKeyVk ? 1 : -1;
+            return new StickDirection(x, y);
         }
-
-        private bool IsMacroActive()
-        {
-            if (_config?.IsStrafeEnabled != true) return false;
-
-            bool isTriggerActive = _config.IsStrafeToggleMode ? _isStrafeToggledActive : _isTapStrafeTriggerPressed;
-            bool hasHorizontalInput;
-            lock (_stackLock)
-                hasHorizontalInput = _horizontalStack.Count > 0;
-            return isTriggerActive && (_isStrafeKeyPressed || _isBackKeyPressed || hasHorizontalInput);
-        }
-
 
         private void UpdateMovementOutput(bool forceRefresh = false, long? expectedGeneration = null)
         {
@@ -663,29 +600,15 @@ namespace Rebind.Services
             short rawY = 0;
             short joyX = 0;
             short joyY = 0;
-            bool ew = false, es = false, ea = false, ed = false;
+            StickDirection held;
 
             lock (_movementOutputLock)
             {
                 lock (_stackLock)
-                {
-                    if (_verticalStack.Count > 0)
-                    {
-                        int lastY = _verticalStack[_verticalStack.Count - 1];
-                        if (lastY == _strafeKeyVk) ew = true;
-                        else if (lastY == _backVk) es = true;
-                    }
+                    held = HeldDirectionLocked();
 
-                    if (_horizontalStack.Count > 0)
-                    {
-                        int lastX = _horizontalStack[_horizontalStack.Count - 1];
-                        if (lastX == _moveLeftVk) ea = true;
-                        else if (lastX == _moveRightVk) ed = true;
-                    }
-                }
-
-                rawY = (short)(ew ? 32767 : (es ? -32768 : 0));
-                rawX = (short)(ed ? 32767 : (ea ? -32768 : 0));
+                rawY = (short)(held.Y > 0 ? 32767 : (held.Y < 0 ? -32768 : 0));
+                rawX = (short)(held.X > 0 ? 32767 : (held.X < 0 ? -32768 : 0));
 
                 lock (_controllerLock)
                 {
@@ -696,10 +619,8 @@ namespace Rebind.Services
                     // Apex can stop reporting a static controller axis after keyboard or mouse input.
                     // Alternating by one unit keeps XInput movement active.
                     short dither = (short)((_macroCounter % 2 == 0) ? 0 : 1);
-                    _currentJoyY = rawY == 0 ? (short)0 : (short)(rawY > 0 ? rawY - dither : rawY + dither);
-                    _currentJoyX = rawX == 0 ? (short)0 : (short)(rawX > 0 ? rawX - dither : rawX + dither);
-                    joyX = _currentJoyX;
-                    joyY = _currentJoyY;
+                    joyX = (short)(rawX - held.X * dither);
+                    joyY = (short)(rawY - held.Y * dither);
 
                     shouldLog = forceRefresh || rawX != _lastLoggedJoyX || rawY != _lastLoggedJoyY;
                     if (shouldLog)
@@ -708,15 +629,21 @@ namespace Rebind.Services
                         _lastLoggedJoyY = rawY;
                     }
 
-                    SetMovementAxes(_currentJoyX, _currentJoyY);
+                    if (_strafeState != StrafeState.Idle && _config?.KeyboardOnlyStrafe == true)
+                    {
+                        joyX = joyY = 0;
+                        if (InputTrace.IsCapturing) InputTrace.RecordKeyboardDirection(held);
+                    }
+                    else
+                        SetMovementAxes(joyX, joyY);
                 }
             }
 
             if (shouldLog)
-                KeyLogger.Log($"VIRTUAL INPUTS: JoyX={joyX} (raw={rawX}), JoyY={joyY} (raw={rawY}) | WASD=[W:{ew}, A:{ea}, S:{es}, D:{ed}] (forceRefresh={forceRefresh})");
+                KeyLogger.Log($"VIRTUAL INPUTS: JoyX={joyX} (raw={rawX}), JoyY={joyY} (raw={rawY}) | WASD=[W:{held.Y > 0}, A:{held.X < 0}, S:{held.Y < 0}, D:{held.X > 0}] (forceRefresh={forceRefresh})");
         }
 
-        private void SendScanCode(ScanCode scanCode, bool isDown, bool force = false, long? expectedGeneration = null)
+        private void SendScanCode(ScanCode scanCode, bool isDown, long? expectedGeneration = null)
         {
             lock (_scanCodeLock)
             {
@@ -724,18 +651,14 @@ namespace Rebind.Services
                     && (_isReloading || expectedGeneration.Value != Interlocked.Read(ref _inputGeneration)))
                     return;
 
-                if (!force)
-                {
-                    if (!_scanCodeStates.ContainsKey(scanCode)) _scanCodeStates[scanCode] = false;
-                    if (_scanCodeStates[scanCode] == isDown) return;
-                }
+                if (_scanCodeStates.GetValueOrDefault(scanCode) == isDown) return;
 
                 _scanCodeStates[scanCode] = isDown;
 
                 uint flags = KEYEVENTF_SCANCODE
                     | (scanCode.IsExtended ? KEYEVENTF_EXTENDEDKEY : 0)
                     | (isDown ? 0 : (uint)KEYEVENTF_KEYUP);
-                keybd_event(0, scanCode.Code, flags, KeyboardHook.SYNTHETIC_MARKER);
+                KeyboardHook.Send(0, scanCode.Code, flags);
                 if (InputTrace.IsCapturing)
                     InputTrace.Record("Keyboard", $"{KeyHelper.GetScanCodeName(scanCode)} {(isDown ? "down" : "up")}");
             }
@@ -751,7 +674,7 @@ namespace Rebind.Services
                     return;
 
                 uint flags = isDown ? 0 : (uint)KEYEVENTF_KEYUP;
-                keybd_event(virtualKey, scanCode.Code, flags, KeyboardHook.SYNTHETIC_MARKER);
+                KeyboardHook.Send(virtualKey, scanCode.Code, flags);
                 if (InputTrace.IsCapturing)
                     InputTrace.Record("Keyboard", $"{KeyHelper.GetInputName(virtualKey)} {(isDown ? "down" : "up")}");
             }
@@ -771,45 +694,44 @@ namespace Rebind.Services
 
         private void SetControllerButton(Xbox360Button button, bool isDown)
         {
-            _vigemService.SetButton(button, isDown);
+            lock (_controllerLock)
+                _vigemService.SetButton(button, isDown);
             if (InputTrace.IsCapturing)
                 InputTrace.Record("Controller", $"{button} {(isDown ? "down" : "up")}");
         }
 
         private void SetMovementAxes(short x, short y)
         {
-            _vigemService.SetAxis(Xbox360Axis.LeftThumbX, x);
-            _vigemService.SetAxis(Xbox360Axis.LeftThumbY, y);
+            _vigemService.SetLeftStick(x, y);
             if (InputTrace.IsCapturing)
                 InputTrace.RecordStick(x, y);
         }
 
-        private void ClearVirtualInputs()
+        private void ClearVirtualInputs(bool keepMovement = false)
         {
             lock (_lifecycleLock)
             {
                 Interlocked.Increment(ref _inputGeneration);
-                ClearVirtualInputsLocked();
+                ClearVirtualInputsLocked(keepMovement);
             }
         }
 
-        private void ClearVirtualInputsLocked()
+        private void ClearVirtualInputsLocked(bool keepMovement)
         {
-            _isStrafeKeyPressed = false;
-            _isBackKeyPressed = false;
             _isJumpKeyPressed = false;
             _isSuperglideRunning = false;
             _isMantleJumpRunning = false;
-            _isTapStrafeTriggerPressed = false;
-            _isStrafeToggledActive = false;
+            _strafeState = StrafeState.Idle;
             _isLootKeyPressed = false;
             _jumpState = false;
             _nextJumpToggleTicks = 0;
-            lock (_stackLock)
+            if (!keepMovement)
             {
-                _horizontalStack.Clear();
-                _verticalStack.Clear();
-                _syntheticActiveVks.Clear();
+                lock (_stackLock)
+                {
+                    _horizontalStack.Clear();
+                    _verticalStack.Clear();
+                }
             }
 
             SendScanCode(_scanForward, false);
@@ -826,9 +748,8 @@ namespace Rebind.Services
 
             lock (_controllerLock)
             {
-                _currentJoyX = 0;
-                _currentJoyY = 0;
-                SetMovementAxes(0, 0);
+                if (!keepMovement || IsBindingMode)
+                    SetMovementAxes(0, 0);
                 SetControllerButton(Xbox360Button.Up, false);
                 SetControllerButton(Xbox360Button.Down, false);
                 SetControllerButton(Xbox360Button.Left, false);
@@ -868,93 +789,96 @@ namespace Rebind.Services
         private void MacroLoop()
         {
             long tapStrafeGeneration = -1;
+            (long Generation, long DueTicks)? stickRestore = null;
+            DirectionPulse pulse = default;
             while (_isRunning)
             {
                 long iterationGeneration = Interlocked.Read(ref _inputGeneration);
                 if (IsEnabled && !IsBindingMode && !_isReloading && _config != null)
                 {
-                    _macroCounter++;
-                    UpdateJumpSpam(iterationGeneration);
-
-                    // Refresh held movement every 15 ms because hybrid-input events can stall a static stick report.
                     bool hasMovementKeys;
                     lock (_stackLock)
                     {
                         hasMovementKeys = _horizontalStack.Count > 0 || _verticalStack.Count > 0;
                     }
 
-                    if (_macroCounter % 5 == 0 && hasMovementKeys)
+                    // A final iteration may still owe a key-up after a physical release.
+                    if (!hasMovementKeys && tapStrafeGeneration != iterationGeneration &&
+                        _strafeState != StrafeState.ReleasingKeyboard &&
+                        !(_config.IsJumpSpamEnabled && _isJumpKeyPressed) &&
+                        !_isLootKeyPressed && !_lootState && !_isInspectKeyPressed && !_inspectState)
                     {
-                        UpdateMovementOutput(expectedGeneration: iterationGeneration);
+                        _macroWake.WaitOne();
+                        continue;
                     }
 
-                    if (IsMacroActive())
+                    _macroCounter++;
+                    UpdateJumpSpam(iterationGeneration);
+
+                    var strafeState = _strafeState;
+                    bool strafing = hasMovementKeys && strafeState == StrafeState.Active;
+                    if (strafing || !hasMovementKeys || stickRestore?.Generation != iterationGeneration)
+                        stickRestore = null;
+
+                    if (strafing)
                     {
                         if (tapStrafeGeneration != iterationGeneration)
                         {
-                            // Start with an ON pulse instead of waiting for the previous counter phase.
-                            _tapStrafeCounter = 0;
+                            pulse = default;
                             tapStrafeGeneration = iterationGeneration;
                         }
 
-                        _tapStrafeCounter++;
-
-                        bool holdW, holdS, holdA, holdD;
+                        StickDirection held;
                         int verticalCount, horizontalCount;
                         lock (_stackLock)
                         {
-                            holdW = _verticalStack.Count > 0 && _verticalStack[_verticalStack.Count - 1] == _strafeKeyVk;
-                            holdS = _verticalStack.Count > 0 && _verticalStack[_verticalStack.Count - 1] == _backVk;
-                            holdA = _horizontalStack.Count > 0 && _horizontalStack[_horizontalStack.Count - 1] == _moveLeftVk;
-                            holdD = _horizontalStack.Count > 0 && _horizontalStack[_horizontalStack.Count - 1] == _moveRightVk;
+                            held = HeldDirectionLocked();
                             verticalCount = _verticalStack.Count;
                             horizontalCount = _horizontalStack.Count;
                         }
 
-                        if (_macroCounter % 100 == 0)
-                            KeyLogger.Log($"STRAFE STATE: W={holdW} S={holdS} A={holdA} D={holdD} | vStack={verticalCount} hStack={horizontalCount}");
-
                         // Pulse only directions. Auto Jump owns repeats of the jump key.
-                        bool tapOn = (_tapStrafeCounter % 5 < 3);
-                        SetTapStrafeDirections(tapOn && holdW, tapOn && holdS, tapOn && holdA, tapOn && holdD,
-                            iterationGeneration);
+                        SetTapStrafeDirections(pulse.Next(held), iterationGeneration);
+                        if (_macroCounter % 100 == 0)
+                            KeyLogger.Log($"STRAFE STATE: W={held.Y > 0} S={held.Y < 0} A={held.X < 0} D={held.X > 0} | vStack={verticalCount} hStack={horizontalCount}");
                     }
-                    else
+                    else if (tapStrafeGeneration == iterationGeneration || strafeState == StrafeState.ReleasingKeyboard)
                     {
-                        if (tapStrafeGeneration == iterationGeneration)
+                        tapStrafeGeneration = -1;
+                        SetTapStrafeDirections(default, iterationGeneration);
+                        if (strafeState == StrafeState.ReleasingKeyboard)
                         {
-                            tapStrafeGeneration = -1;
-                            SetTapStrafeDirections(false, false, false, false, iterationGeneration);
-
-                            // End synthetic holds before restoring controller movement.
-                            lock (_stackLock)
+                            lock (_controllerLock)
                             {
-                                foreach (int vk in _syntheticActiveVks)
-                                {
-                                    ScanCode scanCode;
-                                    if (vk == _moveLeftVk) scanCode = _scanCodeA;
-                                    else if (vk == _moveRightVk) scanCode = _scanCodeD;
-                                    else if (vk == _strafeKeyVk) scanCode = _scanCodeW;
-                                    else scanCode = _scanCodeS;
-                                    SendScanCode(scanCode, false, force: true, expectedGeneration: iterationGeneration);
-                                }
-                                _syntheticActiveVks.Clear();
+                                if (_strafeState == StrafeState.ReleasingKeyboard &&
+                                    iterationGeneration == Interlocked.Read(ref _inputGeneration))
+                                    _strafeState = StrafeState.Idle;
                             }
-
-                            // Briefly clear the stick to avoid restoring a stale mixed-input state.
-                            RunForGeneration(iterationGeneration, () =>
-                            {
-                                lock (_controllerLock)
-                                {
-                                    SetMovementAxes(0, 0);
-                                }
-                            });
-                            Thread.Sleep(10);
+                            // Re-read the keys even for a tap shorter than one worker tick.
                             UpdateMovementOutput(forceRefresh: true, expectedGeneration: iterationGeneration);
-
-                            KeyLogger.Log("TAP STRAFE ENDED: All lurch keys released.");
                         }
+                        // Combined output needs a neutral edge after keyboard release.
+                        else if (hasMovementKeys && RunForGeneration(iterationGeneration, () =>
+                        {
+                            lock (_controllerLock) SetMovementAxes(0, 0);
+                        }))
+                            stickRestore = (iterationGeneration, _loopTimer.ElapsedTicks + Stopwatch.Frequency / 100);
+                        KeyLogger.Log("TAP STRAFE ENDED: All lurch keys released.");
+                    }
 
+                    // Suppress only periodic refreshes during the reset. Real key changes
+                    // still update immediately, and restoration reads the live key stacks.
+                    if (stickRestore is { } pending)
+                    {
+                        if (_loopTimer.ElapsedTicks >= pending.DueTicks)
+                        {
+                            stickRestore = null;
+                            UpdateMovementOutput(forceRefresh: true, expectedGeneration: pending.Generation);
+                        }
+                    }
+                    else if (_macroCounter % 5 == 0 && hasMovementKeys)
+                    {
+                        UpdateMovementOutput(expectedGeneration: iterationGeneration);
                     }
 
                     // Toggle fast loot every 15 ms for a 30 ms key cycle.
@@ -983,7 +907,7 @@ namespace Rebind.Services
                     if (_isInspectKeyPressed)
                     {
                         long currentMs = _loopTimer.ElapsedMilliseconds;
-                        int delayMs = Math.Max(5, _config.InspectDelayMs);
+                        int delayMs = Math.Max(MappingConfig.MinimumInspectDelayMs, _config.InspectDelayMs);
                         if (currentMs - _lastInspectToggleMs >= delayMs)
                         {
                             RunForGeneration(iterationGeneration, () =>
@@ -1004,20 +928,21 @@ namespace Rebind.Services
                     }
                 }
 
-                // Older Windows versions fall back to spinning when high-resolution timers are unavailable.
+                else
+                {
+                    _macroWake.WaitOne();
+                    continue;
+                }
+
                 if (_hrTimer != IntPtr.Zero && _hrTimer != new IntPtr(-1))
                 {
                     // Negative due times are relative 100 ns units; -30000 is 3 ms.
                     long dueTime = -30000L;
-                    SetWaitableTimer(_hrTimer, ref dueTime, 0, IntPtr.Zero, IntPtr.Zero, false);
-                    WaitForSingleObject(_hrTimer, 10);
+                    if (SetWaitableTimer(_hrTimer, ref dueTime, 0, IntPtr.Zero, IntPtr.Zero, false) &&
+                        WaitForSingleObject(_hrTimer, 10) == WAIT_OBJECT_0)
+                        continue;
                 }
-                else
-                {
-                    // Spinning avoids scheduler jitter here, at the cost of one CPU core.
-                    long targetTicks = _loopTimer.ElapsedTicks + (Stopwatch.Frequency * 3 / 1000);
-                    while (_loopTimer.ElapsedTicks < targetTicks) { Thread.SpinWait(10); }
-                }
+                Thread.Sleep(3);
             }
         }
 
@@ -1026,7 +951,9 @@ namespace Rebind.Services
             _keyboardHook.KeyEvent -= HandleKeyEvent;
             _mouseHook.KeyEvent -= HandleKeyEvent;
             _isRunning = false;
+            _macroWake.Set();
             _macroThread.Join();
+            _macroWake.Dispose();
             ClearVirtualInputs();
             timeEndPeriod(1);
             if (_hrTimer != IntPtr.Zero && _hrTimer != new IntPtr(-1))

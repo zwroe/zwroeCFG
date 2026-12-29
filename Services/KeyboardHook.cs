@@ -16,6 +16,12 @@ namespace Rebind.Services
         // Injected events carry this marker so the hook does not process its own output.
         public const uint SYNTHETIC_MARKER = 0x5A57524F; // "ZWRO" in hex
 
+        [DllImport("user32.dll")]
+        private static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, nuint extraInfo);
+
+        internal static void Send(byte virtualKey, byte scanCode, uint flags)
+            => keybd_event(virtualKey, scanCode, flags, SYNTHETIC_MARKER);
+
         private LowLevelKeyboardProc _proc;
         private IntPtr _hookID = IntPtr.Zero;
 

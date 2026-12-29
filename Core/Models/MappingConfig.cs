@@ -1,12 +1,11 @@
-using System;
-using System.Text.Json.Serialization;
-
 namespace Rebind.Core.Models
 {
-    public class MappingConfig
+    public sealed record MappingConfig
     {
         internal const int MinimumAutoJumpIntervalMs = 10;
         internal const int MinimumMantleJumpFps = 30;
+        internal const int MinimumSuperglideFps = 30;
+        internal const int MinimumInspectDelayMs = 5;
 
         public string? ToggleShortcut { get; set; } = "Insert";
 
@@ -31,6 +30,7 @@ namespace Rebind.Core.Models
         public bool IsStrafeEnabled { get; set; } = false;
         public string? TapStrafeKey { get; set; } = "Space";
         public bool IsStrafeToggleMode { get; set; } = false;
+        public bool KeyboardOnlyStrafe { get; set; }
         public bool IsJumpSpamEnabled { get; set; } = false;
         public int AutoJumpIntervalMs { get; set; } = 30;
 

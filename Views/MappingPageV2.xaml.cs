@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -10,60 +11,83 @@ using Rebind.Services;
 
 namespace Rebind.Views
 {
-    public partial class MappingPageV2 : Page
+    public partial class MappingPageV2 : UserControl
     {
-        private ConfigManager _configManager;
+        private readonly ConfigManager _configManager;
+        private readonly Action<string> _openExternal;
         private MappingConfig _config;
         private Button? _activeBindButton;
         private InputTestWindow? _inputTestWindow;
         private string? _previousBindValue;
         private bool _isLoadingConfig = true;
         private string? _configSaveError;
+        private string? _validationError;
         private readonly DispatcherTimer _saveStatusTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+        private readonly DispatcherTimer _timingTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
 
-        public MappingPageV2()
+        public MappingPageV2() : this(target => Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }))
+        {
+        }
+
+        internal MappingPageV2(Action<string> openExternal)
         {
             InitializeComponent();
+            _openExternal = openExternal;
             
             // Reuse the app's manager so the UI and engine share the same config state.
             _configManager = App.ConfigManager ?? new ConfigManager();
             _config = _configManager.LoadConfig();
             LoadConfigToUI();
             _isLoadingConfig = false;
+            _timingTimer.Tick += (_, _) => SaveConfigFromUI();
 
             _saveStatusTimer.Tick += (_, _) =>
             {
                 _saveStatusTimer.Stop();
-                UpdateStatusText(App.KeyMapper?.IsEnabled ?? true);
+                UpdateSaveStatus();
             };
 
             this.PreviewKeyDown += MappingPageV2_PreviewKeyDown;
             this.PreviewMouseDown += MappingPageV2_PreviewMouseDown;
+            foreach (var tab in new[] { MovementTab, TechniquesTab, UtilitiesTab, SystemTab })
+                tab.Checked += (_, _) => SectionScroll.ScrollToTop();
 
-            if (App.KeyMapper != null)
+            UpdateSaveStatus();
+            UpdateMapperStatus(App.KeyMapper?.IsEnabled == true);
+            Loaded += (_, _) =>
             {
-                App.KeyMapper.OnToggleChanged += UpdateStatusText;
-                UpdateStatusText(App.KeyMapper.IsEnabled);
-            }
+                if (App.KeyMapper != null) App.KeyMapper.OnToggleChanged += UpdateMapperStatus;
+                UpdateMapperStatus(App.KeyMapper?.IsEnabled == true);
+            };
+            Unloaded += (_, _) =>
+            {
+                if (App.KeyMapper != null) App.KeyMapper.OnToggleChanged -= UpdateMapperStatus;
+                _saveStatusTimer.Stop();
+                CancelBind();
+            };
         }
 
-        private void UpdateStatusText(bool isEnabled)
+        private void UpdateMapperStatus(bool enabled)
         {
-            this.Dispatcher.Invoke(() => {
-                if (_configSaveError != null)
-                {
-                    StatusText.Text = "CONFIG SAVE FAILED";
-                    StatusText.ToolTip = _configSaveError;
-                    StatusText.Foreground = Brushes.OrangeRed;
-                    return;
-                }
+            var mapper = App.KeyMapper;
+            EnabledText.Text = enabled ? "Enabled" : "Disabled";
+            StatusDot.Fill = (Brush)FindResource(enabled ? "Success" : "Error");
+            var warnings = new List<string>();
+            if (mapper?.IsViGEmConnected != true)
+                warnings.Add("ViGEmBus unavailable. Check the driver and restart the app.");
+            if (mapper?.InputHookErrorMessage is string error)
+                warnings.Add(error);
+            SystemWarningText.Text = string.Join(Environment.NewLine, warnings);
+            WarningPanel.Visibility = warnings.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
 
-                StatusText.Text = isEnabled ? "ENABLED" : "DISABLED";
-                StatusText.ToolTip = null;
-                StatusText.Foreground = new SolidColorBrush(isEnabled ? 
-                    (Color)ColorConverter.ConvertFromString("#00CC66") : 
-                    (Color)ColorConverter.ConvertFromString("#666666"));
-            });
+        private void UpdateSaveStatus()
+        {
+            bool error = _validationError != null || _configSaveError != null;
+            StatusText.Text = _activeBindButton != null ? "Press a key or mouse button. Esc cancels."
+                : _validationError ?? (_configSaveError != null ? "Save failed" : "Autosave on");
+            StatusText.ToolTip = _validationError ?? _configSaveError;
+            StatusText.Foreground = (Brush)FindResource(_activeBindButton != null ? "Focus" : error ? "Error" : "Muted");
         }
 
         private void LoadConfigToUI()
@@ -74,6 +98,7 @@ namespace Rebind.Views
             btnRight.Content = _config.JoystickXPositive;
             btnJump.Content = _config.LeftBumper;
             btnToggle.Content = _config.ToggleShortcut;
+            ToggleHint.Text = _config.ToggleShortcut;
             
             btnDPadUp.Content = _config.DPadUp;
             btnDPadDown.Content = _config.DPadDown;
@@ -82,6 +107,7 @@ namespace Rebind.Views
             btnTapStrafeKey.Content = _config.TapStrafeKey ?? "Space";
             
             togStrafe.IsChecked = _config.IsStrafeEnabled;
+            togKeyboardOnly.IsChecked = _config.KeyboardOnlyStrafe;
             togJump.IsChecked = _config.IsJumpSpamEnabled;
             togMantleTiming.IsChecked = _config.UseAppMantleJumpTiming;
             if (_config.IsStrafeToggleMode)
@@ -95,110 +121,103 @@ namespace Rebind.Views
             txtInspectDelayMs.Text = _config.InspectDelayMs.ToString();
         }
 
-        private bool SaveConfigFromUI()
+        private int ReadTiming(TextBox field, string name, int minimum, string unit)
         {
-            _config.JoystickYPositive = btnForward.Content?.ToString();
-            _config.JoystickYNegative = btnBackward.Content?.ToString();
-            _config.JoystickXNegative = btnLeft.Content?.ToString();
-            _config.JoystickXPositive = btnRight.Content?.ToString();
-            _config.LeftBumper = btnJump.Content?.ToString();
-            _config.ToggleShortcut = btnToggle.Content?.ToString();
-            
-            _config.DPadUp = btnDPadUp.Content?.ToString();
-            _config.DPadDown = btnDPadDown.Content?.ToString();
-            _config.FastLootKey = btnDPadRight.Content?.ToString();
-            _config.InspectKey = btnInspect.Content?.ToString();
-            _config.TapStrafeKey = btnTapStrafeKey.Content?.ToString();
-            
-            _config.IsStrafeEnabled = togStrafe.IsChecked ?? false;
-            _config.IsStrafeToggleMode = radStrafeToggle.IsChecked ?? false;
-            _config.IsJumpSpamEnabled = togJump.IsChecked ?? false;
-            _config.UseAppMantleJumpTiming = togMantleTiming.IsChecked ?? false;
-            if (int.TryParse(txtAutoJumpIntervalMs.Text, out int jumpInterval) && jumpInterval >= MappingConfig.MinimumAutoJumpIntervalMs)
-                _config.AutoJumpIntervalMs = jumpInterval;
-            if (int.TryParse(txtMantleJumpFps.Text, out int mantleFps) && mantleFps >= MappingConfig.MinimumMantleJumpFps)
-                _config.MantleJumpFps = mantleFps;
-            if (int.TryParse(txtSuperglideFps.Text, out int fps) && fps >= 30)
-                _config.SuperglideFps = fps;
-            if (int.TryParse(txtInspectDelayMs.Text, out int delayMs) && delayMs >= 5)
-                _config.InspectDelayMs = delayMs;
-
-            return PersistConfig();
+            bool valid = int.TryParse(field.Text, out int value) && value >= minimum;
+            field.Tag = valid ? null : "Invalid";
+            if (!valid) _validationError ??= $"{name} needs a whole number ≥ {minimum} {unit}";
+            return value;
         }
 
-        private bool PersistConfig()
+        private bool SaveConfigFromUI()
         {
-            if (!_configManager.TrySaveConfig(_config, out var error))
+            _timingTimer.Stop();
+            _saveStatusTimer.Stop();
+            _validationError = null;
+            int interval = ReadTiming(txtAutoJumpIntervalMs, "Jump", MappingConfig.MinimumAutoJumpIntervalMs, "ms");
+            int mantle = ReadTiming(txtMantleJumpFps, "Mantle jump", MappingConfig.MinimumMantleJumpFps, "FPS");
+            int glide = ReadTiming(txtSuperglideFps, "Superglide", MappingConfig.MinimumSuperglideFps, "FPS");
+            int inspect = ReadTiming(txtInspectDelayMs, "Inspect", MappingConfig.MinimumInspectDelayMs, "ms");
+            if (_validationError != null)
             {
-                _saveStatusTimer.Stop();
-                _configSaveError = error ?? "Unable to write the configuration file.";
-                UpdateStatusText(App.KeyMapper?.IsEnabled ?? true);
+                UpdateSaveStatus();
                 return false;
             }
 
-            if (_configSaveError != null)
+            // Commit the complete form together, retaining advanced settings from the JSON.
+            var candidate = _config with
             {
-                _configSaveError = null;
-                UpdateStatusText(App.KeyMapper?.IsEnabled ?? true);
+                JoystickYPositive = btnForward.Content?.ToString(),
+                JoystickYNegative = btnBackward.Content?.ToString(),
+                JoystickXNegative = btnLeft.Content?.ToString(),
+                JoystickXPositive = btnRight.Content?.ToString(),
+                LeftBumper = btnJump.Content?.ToString(),
+                ToggleShortcut = btnToggle.Content?.ToString(),
+                DPadUp = btnDPadUp.Content?.ToString(),
+                DPadDown = btnDPadDown.Content?.ToString(),
+                FastLootKey = btnDPadRight.Content?.ToString(),
+                InspectKey = btnInspect.Content?.ToString(),
+                TapStrafeKey = btnTapStrafeKey.Content?.ToString(),
+                IsStrafeEnabled = togStrafe.IsChecked == true,
+                KeyboardOnlyStrafe = togKeyboardOnly.IsChecked == true,
+                IsStrafeToggleMode = radStrafeToggle.IsChecked == true,
+                IsJumpSpamEnabled = togJump.IsChecked == true,
+                UseAppMantleJumpTiming = togMantleTiming.IsChecked == true,
+                AutoJumpIntervalMs = interval,
+                MantleJumpFps = mantle,
+                SuperglideFps = glide,
+                InspectDelayMs = inspect
+            };
+            if (!_configManager.TrySaveConfig(candidate, out _configSaveError))
+            {
+                UpdateSaveStatus();
+                return false;
             }
 
-            App.KeyMapper?.ReloadConfig();
+            _config = candidate;
+            App.KeyMapper?.ApplyConfig(candidate);
+            ToggleHint.Text = candidate.ToggleShortcut;
+            UpdateSaveStatus();
             return true;
         }
 
         private void Setting_Changed(object sender, RoutedEventArgs e)
         {
-            if (!_isLoadingConfig)
-                SaveConfigFromUI();
+            if (_isLoadingConfig) return;
+            // A disabled field must not leave the form impossible to save.
+            if (togMantleTiming.IsChecked != true &&
+                (!int.TryParse(txtMantleJumpFps.Text, out int fps) || fps < MappingConfig.MinimumMantleJumpFps))
+                txtMantleJumpFps.Text = _config.MantleJumpFps.ToString();
+            SaveConfigFromUI();
         }
 
-        private void AutoJumpIntervalMs_Changed(object sender, TextChangedEventArgs e)
+        private void Timing_Changed(object sender, TextChangedEventArgs e)
         {
-            if (!_isLoadingConfig && int.TryParse(txtAutoJumpIntervalMs.Text, out int interval) && interval >= MappingConfig.MinimumAutoJumpIntervalMs)
-            {
-                _config.AutoJumpIntervalMs = interval;
-                PersistConfig();
-            }
+            if (_isLoadingConfig) return;
+            _saveStatusTimer.Stop();
+            UpdateSaveStatus();
+            _timingTimer.Stop();
+            _timingTimer.Start();
         }
 
-        private void MantleJumpFps_Changed(object sender, TextChangedEventArgs e)
+        internal void FlushPendingEdits()
         {
-            if (!_isLoadingConfig && int.TryParse(txtMantleJumpFps.Text, out int fps) && fps >= MappingConfig.MinimumMantleJumpFps)
-            {
-                _config.MantleJumpFps = fps;
-                PersistConfig();
-            }
-        }
-
-        private void SuperglideFps_Changed(object sender, TextChangedEventArgs e)
-        {
-            // TextChanged also fires for partial edits, so wait for a valid value.
-            if (!_isLoadingConfig && int.TryParse(txtSuperglideFps.Text, out int fps) && fps >= 30)
-            {
-                _config.SuperglideFps = fps;
-                PersistConfig();
-            }
-        }
-
-        private void InspectDelayMs_Changed(object sender, TextChangedEventArgs e)
-        {
-            if (!_isLoadingConfig && int.TryParse(txtInspectDelayMs.Text, out int delayMs) && delayMs >= 5)
-            {
-                _config.InspectDelayMs = delayMs;
-                PersistConfig();
-            }
+            if (_timingTimer.IsEnabled) SaveConfigFromUI();
         }
 
         private void BindButton_Click(object sender, RoutedEventArgs e)
         {
             if (_activeBindButton != null) CancelBind();
+            FlushPendingEdits();
 
             _activeBindButton = sender as Button;
             if (_activeBindButton != null)
             {
                 _previousBindValue = _activeBindButton.Content?.ToString();
                 _activeBindButton.Tag = "Active";
-                _activeBindButton.Content = "...";
+                _activeBindButton.Content = "Press…";
+                _saveStatusTimer.Stop();
+                UpdateSaveStatus();
 
                 if (App.KeyMapper != null) App.KeyMapper.IsBindingMode = true;
 
@@ -206,16 +225,15 @@ namespace Rebind.Views
             }
         }
 
-        private void CancelBind()
+        internal void CancelBind()
         {
-            if (_activeBindButton != null)
-            {
-                _activeBindButton.Content = _previousBindValue;
-                _activeBindButton.Tag = null;
-                _activeBindButton = null;
-                _previousBindValue = null;
-            }
+            if (_activeBindButton == null) return;
+            _activeBindButton.Content = _previousBindValue;
+            _activeBindButton.Tag = null;
+            _activeBindButton = null;
+            _previousBindValue = null;
             if (App.KeyMapper != null) App.KeyMapper.IsBindingMode = false;
+            UpdateSaveStatus();
         }
 
         private void MappingPageV2_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -268,19 +286,53 @@ namespace Rebind.Views
             _activeBindButton = null;
             _previousBindValue = null;
 
-            if (App.KeyMapper != null) App.KeyMapper.IsBindingMode = false;
-
             SaveConfigFromUI();
+            if (App.KeyMapper != null) App.KeyMapper.IsBindingMode = false;
         }
 
         private void SaveButton_Click(object sender, RoutedEventArgs e)
         {
+            CancelBind();
             if (!SaveConfigFromUI())
+            {
+                foreach (var (field, tab) in new[] { (txtAutoJumpIntervalMs, MovementTab),
+                    (txtMantleJumpFps, TechniquesTab), (txtSuperglideFps, TechniquesTab), (txtInspectDelayMs, UtilitiesTab) })
+                {
+                    if (field.Tag as string != "Invalid") continue;
+                    tab.IsChecked = true;
+                    field.Focus();
+                    field.BringIntoView();
+                    field.SelectAll();
+                    break;
+                }
                 return;
+            }
 
-            StatusText.Text = "CONFIG SAVED";
+            StatusText.Text = "Config saved";
+            StatusText.Foreground = (Brush)FindResource("Success");
             _saveStatusTimer.Stop();
             _saveStatusTimer.Start();
+        }
+
+        private void Link_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button { Tag: string url }) return;
+            try
+            {
+                _openExternal(url);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not open {url}\n{ex.Message}", "Link unavailable",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void VerifySetup_Click(object sender, RoutedEventArgs e)
+        {
+            FlushPendingEdits();
+            new SetupWindow(_config, _validationError != null || _configSaveError != null)
+                { Owner = Window.GetWindow(this) }.ShowDialog();
         }
 
         private void InputTestButton_Click(object sender, RoutedEventArgs e)
@@ -288,6 +340,7 @@ namespace Rebind.Views
             if (App.KeyMapper == null) return;
             if (_inputTestWindow != null)
             {
+                if (_inputTestWindow.WindowState == WindowState.Minimized) _inputTestWindow.WindowState = WindowState.Normal;
                 _inputTestWindow.Activate();
                 return;
             }
@@ -306,14 +359,11 @@ namespace Rebind.Views
                 {
                     string? dir = System.IO.Path.GetDirectoryName(logPath);
                     if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
-                    System.IO.File.WriteAllText(logPath, $"[{DateTime.Now:HH:mm:ss.fff}] Movement debug log initialized.\n");
+                    using var file = System.IO.File.Open(logPath, System.IO.FileMode.OpenOrCreate,
+                        System.IO.FileAccess.Write, System.IO.FileShare.ReadWrite);
                 }
 
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = logPath,
-                    UseShellExecute = true
-                });
+                _openExternal(logPath);
             }
             catch (Exception ex)
             {

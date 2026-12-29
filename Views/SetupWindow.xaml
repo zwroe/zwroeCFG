@@ -1,0 +1,58 @@
+<Window x:Class="Rebind.Views.SetupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Rebind.Views"
+        Title="zwroeCFG | Verify setup" Width="680" Height="636" MinWidth="540" MinHeight="410"
+        WindowStartupLocation="CenterOwner" WindowStyle="None" Background="#101421"
+        Foreground="#F3F6FF" FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="42" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0"/>
+    </WindowChrome.WindowChrome>
+    <Window.Resources><ResourceDictionary Source="Theme.xaml"/></Window.Resources>
+    <Grid Background="{StaticResource Canvas}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="76"/>
+        </Grid.RowDefinitions>
+        <TextBlock Text="zwroeCFG   /   System" Style="{StaticResource Hint}" Margin="26,0"/>
+        <local:WindowControls/>
+        <StackPanel Grid.Row="1" Margin="26,4,26,16">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" x:Name="Recheck" Content="Run again" Width="114" Style="{StaticResource Action}" Click="RunChecks"/>
+                <TextBlock Text="Verify setup" Style="{StaticResource Heading}"/>
+            </DockPanel>
+            <TextBlock x:Name="Summary" Style="{StaticResource Hint}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="26,0,14,0" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="Rows" Margin="0,0,12,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border BorderBrush="{StaticResource Rule}" BorderThickness="0,1,0,0" Padding="0,11">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="66"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Status}" FontWeight="SemiBold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource Focus}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Status}" Value="Pass"><Setter Property="Foreground" Value="{StaticResource Success}"/></DataTrigger>
+                                                <DataTrigger Binding="{Binding Status}" Value="Fix"><Setter Property="Foreground" Value="{StaticResource Error}"/></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding Detail}" Style="{StaticResource Hint}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+        <DockPanel Grid.Row="3" Margin="26,0">
+            <Button DockPanel.Dock="Right" x:Name="Copy" Content="Copy report" Width="136" Style="{StaticResource Primary}" Click="CopyReport"/>
+            <TextBlock x:Name="Note" Text="The report excludes account IDs, paths and logs. Nothing is sent." Style="{StaticResource Hint}" Margin="0,0,14,0" AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
+    </Grid>
+</Window>

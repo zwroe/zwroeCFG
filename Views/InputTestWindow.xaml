@@ -1,25 +1,89 @@
 <Window x:Class="Rebind.Views.InputTestWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="zwroeCFG Input Test" Width="650" Height="450" MinWidth="510" MinHeight="310"
-        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="#181818" Foreground="#F1F1F1">
-    <Grid Margin="16">
+        xmlns:local="clr-namespace:Rebind.Views"
+        Title="zwroeCFG | Input test" Width="680" Height="572" MinWidth="560" MinHeight="480"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" WindowStyle="None"
+        Background="#101421" Foreground="#F3F6FF" FontFamily="Segoe UI" FontSize="14"
+        TextOptions.TextFormattingMode="Display" UseLayoutRounding="True" PreviewKeyDown="Window_PreviewKeyDown">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="42" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0"/>
+    </WindowChrome.WindowChrome>
+    <Window.Resources>
+        <ResourceDictionary Source="Theme.xaml"/>
+    </Window.Resources>
+    <Grid Background="#101421">
         <Grid.RowDefinitions>
+            <RowDefinition Height="44"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="64"/>
         </Grid.RowDefinitions>
-        <StackPanel Margin="0,0,0,12">
-            <TextBlock Text="Input Test" FontSize="20" FontWeight="SemiBold"/>
-            <TextBlock Text="Capture mapped inputs and zwroeCFG output requests. Steam Input and Apex events are outside this trace."
-                       TextWrapping="Wrap" Foreground="#C2C2C2" Margin="0,4,0,0"/>
+        <StackPanel Orientation="Horizontal" Margin="25,0,0,0" VerticalAlignment="Center">
+            <Ellipse x:Name="CaptureDot" Width="8" Height="8" Fill="{StaticResource Muted}"/>
+            <TextBlock x:Name="CaptureStatus" Text="Capture stopped" Margin="8,0,0,0" FontWeight="SemiBold"
+                       FontSize="13" AutomationProperties.LiveSetting="Polite"/>
         </StackPanel>
-        <DockPanel Grid.Row="1" Margin="0,0,0,10" LastChildFill="True">
-            <Button x:Name="CaptureButton" Content="Start capture" Width="112" Height="28" Margin="0,0,12,0" Click="CaptureButton_Click"/>
-            <TextBlock x:Name="CaptureStatus" Text="Capture stopped · Last 300 events kept in memory" VerticalAlignment="Center" Foreground="#C2C2C2"/>
+        <local:WindowControls/>
+        <StackPanel Grid.Row="1" Margin="25,4,25,17">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" x:Name="CaptureButton" Style="{StaticResource Primary}"
+                        Content="Start capture" Click="CaptureButton_Click" Width="144"/>
+                <TextBlock Text="Input test" Style="{StaticResource Heading}"/>
+            </DockPanel>
+            <TextBlock Text="Shows mapped inputs and app output requests. Steam Input and Apex events are excluded."
+                       Style="{StaticResource Hint}" Margin="0,9,0,0"/>
+        </StackPanel>
+        <StackPanel Grid.Row="2" Margin="25,0,25,20">
+            <TextBlock Text="Rotation timing" Style="{StaticResource GroupTitle}"/>
+            <TextBlock x:Name="RotationHint" Style="{StaticResource Hint}" Margin="0,4,0,12"
+                       AutomationProperties.LiveSetting="Polite"/>
+            <ItemsControl x:Name="RotationBars" Margin="-8,0">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><UniformGrid Rows="1" Columns="4"/></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="8,0">
+                            <DockPanel>
+                                <TextBlock Text="{Binding Time}" DockPanel.Dock="Right" Foreground="{StaticResource Ink}"
+                                           FontWeight="SemiBold" FontSize="13" TextAlignment="Right"/>
+                                <TextBlock Text="{Binding Label}" Style="{StaticResource Hint}"/>
+                            </DockPanel>
+                            <Border Background="{StaticResource Rule}" Height="5" Margin="0,6,0,0" CornerRadius="2">
+                                <Border Background="{StaticResource Accent}" CornerRadius="2">
+                                    <Border.RenderTransform>
+                                        <ScaleTransform ScaleX="{Binding Fraction}"/>
+                                    </Border.RenderTransform>
+                                </Border>
+                            </Border>
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+        <Border Grid.Row="3" Background="{StaticResource Surface}" BorderBrush="{StaticResource Rule}"
+                CornerRadius="10" BorderThickness="1" Margin="25,0" Padding="8">
+            <Grid>
+                <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <Image Width="94" Height="102" Source="{x:Static local:Konata.Witch}"
+                           RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Konata with a star wand"/>
+                    <TextBlock x:Name="EmptyTitle" Text="Ready to test" Style="{StaticResource GroupTitle}"
+                               HorizontalAlignment="Center" Margin="0,9,0,4"/>
+                    <TextBlock x:Name="EmptyHint" Text="Start capture, then press a mapped key." Style="{StaticResource Hint}" TextAlignment="Center"/>
+                </StackPanel>
+                <TextBox x:Name="TraceText" IsReadOnly="True" Visibility="Collapsed" FontFamily="Consolas" FontSize="13"
+                         AutomationProperties.Name="Input test trace" Padding="6" Background="Transparent" Foreground="{StaticResource Ink}"
+                         BorderThickness="0" TextWrapping="NoWrap" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionBrush="#4B69A2"/>
+            </Grid>
+        </Border>
+        <DockPanel Grid.Row="4" Margin="25,0">
+            <Button x:Name="CopyButton" Style="{StaticResource Action}" DockPanel.Dock="Right" Width="118"
+                    Content="Copy trace" IsEnabled="False" Click="CopyButton_Click"/>
+            <TextBlock x:Name="TraceHint" Text="The last 300 events stay in memory." Style="{StaticResource Hint}"
+                       Margin="0,0,15,0" AutomationProperties.LiveSetting="Polite"/>
         </DockPanel>
-        <TextBox x:Name="TraceText" Grid.Row="2" IsReadOnly="True" FontFamily="Consolas" FontSize="13"
-                 AutomationProperties.Name="Input test trace" Padding="10" Background="#111111" Foreground="#EEEEEE"
-                 BorderBrush="#454545" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
     </Grid>
 </Window>

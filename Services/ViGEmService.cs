@@ -21,6 +21,8 @@ namespace Rebind.Services
                 _client = new ViGEmClient();
                 _controller = _client.CreateXbox360Controller();
                 _controller.Connect();
+                // X and Y belong to the same sample. Submit only after both are set.
+                _controller.AutoSubmitReport = false;
                 IsConnected = true;
             }
             catch (Exception ex)
@@ -33,12 +35,23 @@ namespace Rebind.Services
 
         public void SetButton(Xbox360Button button, bool pressed)
         {
-            try { _controller?.SetButtonState(button, pressed); } catch { }
+            try
+            {
+                _controller?.SetButtonState(button, pressed);
+                _controller?.SubmitReport();
+            }
+            catch { }
         }
 
-        public void SetAxis(Xbox360Axis axis, short value)
+        public void SetLeftStick(short x, short y)
         {
-            try { _controller?.SetAxisValue(axis, value); } catch { }
+            try
+            {
+                _controller?.SetAxisValue(Xbox360Axis.LeftThumbX, x);
+                _controller?.SetAxisValue(Xbox360Axis.LeftThumbY, y);
+                _controller?.SubmitReport();
+            }
+            catch { }
         }
 
         public void Dispose()

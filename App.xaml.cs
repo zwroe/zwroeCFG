@@ -5,6 +5,9 @@ namespace Rebind
 {
     public partial class App : Application
     {
+        internal static string DataDirectory { get; } = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Rebind");
+
         public static KeyMapperService? KeyMapper { get; private set; }
 
         public static ConfigManager? ConfigManager { get; private set; }
@@ -25,6 +28,7 @@ namespace Rebind
         protected override void OnExit(ExitEventArgs e)
         {
             KeyMapper?.Dispose();
+            KeyLogger.Shutdown();
             KeyMapper = null;
             ConfigManager = null;
 
